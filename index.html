@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ImageConvert</title>
+<meta name="claude:search" content="ImageConvert is a browser tool that batch-converts images to high-quality JPG. Upload images or ZIP archives, pick JPEG quality up to 100%, track progress, and download everything as one ZIP. Also known as an image-to-JPG converter.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root{--bg:#f6f6f4;--surface:#fff;--ink:#1c1c1a;--muted:#6b6b66;--line:#e2e1dc;--accent:#2f6fed;--ok:#1f8a4c;--bad:#c2412d;--warn:#9a6b00;--radius:12px;color-scheme:light;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#161615;--surface:#21211f;--ink:#ecebe6;--muted:#9b9a93;--line:#34342f;--accent:#6b9bff;--ok:#4fc283;--bad:#f07a63;--warn:#e7b44a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#161615;--surface:#21211f;--ink:#ecebe6;--muted:#9b9a93;--line:#34342f;--accent:#6b9bff;--ok:#4fc283;--bad:#f07a63;--warn:#e7b44a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top,0px) 16px env(safe-area-inset-bottom,0px)}
+main{max-width:1100px;margin:0 auto;padding:24px 0 48px}
+h1{font-size:28px;margin:0 0 4px}
+.sub{color:var(--muted);margin:0 0 20px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:18px;margin-bottom:16px}
+.drop{border:2px dashed var(--line);border-radius:var(--radius);padding:32px;text-align:center;cursor:pointer;transition:border-color .15s}
+.drop.over{border-color:var(--accent)}
+.drop strong{display:block;font-size:17px;margin-bottom:6px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:9px 14px;border-radius:9px;cursor:pointer;text-decoration:none;display:inline-block}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+select,input[type=color]{font:inherit;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink)}
+label{font-size:14px;color:var(--muted)}
+.bar{height:10px;background:var(--line);border-radius:99px;overflow:hidden;margin:10px 0 6px}
+.bar>div{height:100%;width:0;background:var(--accent);transition:width .2s}
+.muted{color:var(--muted);font-size:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:14px}
+.card{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface);display:flex;flex-direction:column}
+.thumb{height:110px;background:var(--line);display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.cbody{padding:8px 10px;display:flex;flex-direction:column;gap:4px;font-size:13px;flex:1}
+.name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{font-size:11px;padding:2px 7px;border-radius:99px;align-self:flex-start;background:var(--line);color:var(--muted)}
+.badge.processing{color:var(--accent)}
+.badge.done,.badge.skipped{color:var(--ok)}
+.badge.failed{color:var(--bad)}
+.badge.cancelled{color:var(--warn)}
+.cfoot{display:flex;justify-content:space-between;gap:6px;padding:0 10px 10px;font-size:12px}
+.cfoot button{padding:3px 8px;font-size:12px}
+.dl{color:var(--accent);text-decoration:none;font-weight:600}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.stat{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px}
+.stat b{display:block;font-size:22px;margin-top:4px}
+.stat span{font-size:13px;color:var(--muted)}
+.fail-list{font-size:13px;color:var(--bad);margin:10px 0 0;padding-left:18px}
+.note{font-size:13px;color:var(--warn);margin-top:8px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>ImageConvert</h1>
+  <p class="sub">Convert images to JPG at maximum quality. Processing runs in your browser; files never leave your device.</p>
+
+  <section class="panel">
+    <div id="dropzone" class="drop" tabindex="0" role="button" aria-label="Add images or ZIP files">
+      <strong>Drop images or ZIP files here</strong>
+      <span class="muted">or click to choose files (JPG, PNG, WEBP, GIF, BMP, AVIF, ZIP archives)</span>
+      <input id="fileInput" type="file" multiple accept="image/*,.zip,.heic,.heif,.tif,.tiff" hidden>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="driveBtn" type="button">Import from Google Drive</button>
+      <span id="driveNote" class="note" hidden>Drive import is planned. It needs a Google Cloud OAuth client ID before it can work.</span>
+    </div>
+    <p id="ignoredNote" class="note" hidden></p>
+  </section>
+
+  <section class="panel" id="queuePanel" hidden>
+    <div class="row" style="justify-content:space-between">
+      <div id="countLine" class="muted"></div>
+      <button id="clearBtn" type="button">Clear all</button>
+    </div>
+    <div id="grid" class="grid"></div>
+  </section>
+
+  <section class="panel" id="settingsPanel" hidden>
+    <div class="row">
+      <label>JPEG quality
+        <select id="quality">
+          <option value="100" selected>100% (default)</option>
+          <option value="98">98%</option>
+          <option value="95">95%</option>
+          <option value="90">90%</option>
+        </select>
+      </label>
+      <label>Background for transparency
+        <input id="bg" type="color" value="#ffffff">
+      </label>
+      <label class="row" style="gap:6px"><input id="skipJpeg" type="checkbox" checked> Keep existing JPEGs untouched</label>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button id="startBtn" class="primary" type="button">Convert Everything</button>
+      <button id="pauseBtn" type="button" disabled>Pause</button>
+      <button id="cancelBtn" type="button" disabled>Cancel</button>
+    </div>
+    <div class="bar"><div id="bar"></div></div>
+    <div id="progressText" class="muted">Ready.</div>
+  </section>
+
+  <section class="panel" id="summary" hidden>
+    <h2 style="margin:0 0 12px;font-size:20px">Conversion summary</h2>
+    <div class="stats" id="stats"></div>
+    <div class="row" style="margin-top:16px">
+      <button id="downloadAllBtn" class="primary" type="button">Download All JPGs</button>
+      <span id="zipInfo" class="muted"></span>
+    </div>
+    <div id="failBox" hidden>
+      <h3 style="font-size:15px;margin:16px 0 0">Failed</h3>
+      <ul id="failList" class="fail-list"></ul>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = b => b < 1024 ? b + ' B' : b < 1048576 ? (b/1024).toFixed(1) + ' KB' : b < 1073741824 ? (b/1048576).toFixed(1) + ' MB' : (b/1073741824).toFixed(2) + ' GB';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const ANY = /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif|tiff?)$/i;
+const HARD = /\.(heic|heif|tiff?)$/i;   // needs a WASM decoder or backend; stubbed here
+const JPG = /\.jpe?g$/i;
+const ZIP = /\.zip$/i;
+
+let items = [], nextId = 1, importedFiles = 0, ignoredFiles = 0;
+let queue = [], queueTotal = 0, processed = 0, t0 = 0, t1 = 0;
+const state = { running: false, paused: false, cancelled: false };
+
+/* ---------- Intake ---------- */
+function pushItem(path, blob) {
+  const hard = HARD.test(path);
+  items.push({
+    id: nextId++, path, name: path.split('/').pop(), size: blob.size, blob,
+    status: hard ? 'failed' : 'pending',
+    error: hard ? 'Unsupported in this prototype (HEIC/TIFF needs a decoder or backend)' : null,
+    outBlob: null, thumb: null
+  });
+}
+
+async function addFiles(fileList) {
+  for (const f of fileList) {
+    importedFiles++;
+    if (ZIP.test(f.name)) {
+      try {
+        const z = await JSZip.loadAsync(f);
+        for (const [path, entry] of Object.entries(z.files)) {
+          if (entry.dir || path.startsWith('__MACOSX/') || /(^|\/)\._/.test(path)) continue;
+          if (!ANY.test(path)) { ignoredFiles++; continue; }
+          pushItem(path, await entry.async('blob'));
+        }
+      } catch (e) {
+        ignoredFiles++;
+        $('ignoredNote').textContent = `Could not read ${f.name}: ${e.message}`;
+        $('ignoredNote').hidden = false;
+      }
+    } else if (ANY.test(f.name)) {
+      pushItem(f.webkitRelativePath || f.name, f);
+    } else {
+      ignoredFiles++;
+    }
+  }
+  if (ignoredFiles) {
+    $('ignoredNote').textContent = `${ignoredFiles} non-image or unreadable file(s) were ignored.`;
+    $('ignoredNote').hidden = false;
+  }
+  renderGrid();
+}
+
+/* ---------- Grid ---------- */
+const STATUS_TEXT = { pending: 'Queued', processing: 'Converting…', done: 'Converted', skipped: 'Kept original', failed: 'Failed', cancelled: 'Cancelled' };
+const outName = it => it.path.replace(/\.[^./]+$/, '') + '.jpg';
+
+function renderGrid() {
+  const grid = $('grid');
+  grid.innerHTML = '';
+  for (const it of items) grid.appendChild(buildCard(it));
+  updateCount();
+  $('queuePanel').hidden = items.length === 0;
+  $('settingsPanel').hidden = items.length === 0;
+  $('summary').hidden = true;
+}
+
+function buildCard(it) {
+  const d = document.createElement('div');
+  d.className = 'card'; d.id = 'c' + it.id;
+
+  const th = document.createElement('div'); th.className = 'thumb';
+  if (!HARD.test(it.name)) {
+    const img = document.createElement('img'); img.alt = '';
+    it.thumb = it.thumb || URL.createObjectURL(it.blob);
+    img.src = it.thumb;
+    img.onerror = () => { img.remove(); th.textContent = 'No preview'; };
+    th.appendChild(img);
+  } else th.textContent = 'No preview';
+
+  const body = document.createElement('div'); body.className = 'cbody';
+  const nm = document.createElement('div'); nm.className = 'name'; nm.textContent = it.path; nm.title = it.path;
+  const meta = document.createElement('div'); meta.className = 'muted'; meta.textContent = fmt(it.size) + ' · ' + (it.name.split('.').pop() || '').toUpperCase();
+  const badge = document.createElement('span'); badge.className = 'badge ' + it.status;
+  badge.textContent = STATUS_TEXT[it.status];
+  body.append(nm, meta, badge);
+  if (it.error) { const e = document.createElement('div'); e.className = 'muted'; e.style.color = 'var(--bad)'; e.textContent = it.error; body.appendChild(e); }
+
+  const foot = document.createElement('div'); foot.className = 'cfoot';
+  foot.dataset.foot = '1';
+  const rm = document.createElement('button'); rm.textContent = 'Remove'; rm.disabled = state.running;
+  rm.onclick = () => removeItem(it.id);
+  foot.appendChild(rm);
+
+  d.append(th, body, foot);
+  if (it.outBlob) addDownloadLink(it, foot);
+  return d;
+}
+
+function addDownloadLink(it, foot) {
+  if (foot.querySelector('.dl')) return;
+  const a = document.createElement('button'); a.className = 'dl'; a.textContent = 'Download';
+  a.onclick = async () => {
+    const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+    if (!dl) { a.textContent = 'Unavailable'; return; }
+    try { await dl.save({ filename: outName(it).split('/').pop(), data: it.outBlob }); }
+    catch (e) { a.textContent = e && e.code === 'declined' ? 'Declined' : 'Unavailable'; }
+  };
+  foot.appendChild(a);
+}
+
+function updateCard(it) {
+  const d = $('c' + it.id);
+  if (!d) return;
+  const b = d.querySelector('.badge');
+  b.className = 'badge ' + it.status; b.textContent = STATUS_TEXT[it.status];
+  if (it.outBlob) addDownloadLink(it, d.querySelector('[data-foot]'));
+}
+
+function removeItem(id) {
+  const it = items.find(i => i.id === id);
+  if (it && it.thumb) URL.revokeObjectURL(it.thumb);
+  items = items.filter(i => i.id !== id);
+  renderGrid();
+}
+
+function updateCount() {
+  const bytes = items.reduce((s, i) => s + i.size, 0);
+  $('countLine').textContent = `${items.length} image(s) detected from ${importedFiles} file(s) · ${fmt(bytes)} total`;
+}
+
+$('clearBtn').onclick = () => {
+  items.forEach(i => i.thumb && URL.revokeObjectURL(i.thumb));
+  items = []; importedFiles = 0; ignoredFiles = 0;
+  $('ignoredNote').hidden = true;
+  renderGrid();
+};
+
+/* ---------- Drop / picker ---------- */
+const dz = $('dropzone');
+dz.onclick = () => $('fileInput').click();
+dz.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('fileInput').click(); } };
+$('fileInput').onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+['dragenter', 'dragover'].forEach(t => dz.addEventListener(t, e => { e.preventDefault(); dz.classList.add('over'); }));
+['dragleave', 'drop'].forEach(t => dz.addEventListener(t, e => { e.preventDefault(); dz.classList.remove('over'); }));
+dz.addEventListener('drop', e => addFiles(e.dataTransfer.files));
+
+$('driveBtn').onclick = () => { $('driveNote').hidden = false; };
+
+/* ---------- Conversion ---------- */
+async function convertOne(it) {
+  const q = +$('quality').value / 100;
+  if (JPG.test(it.name) && $('skipJpeg').checked) {
+    it.outBlob = it.blob; it.status = 'skipped'; return;
+  }
+  const bmp = await createImageBitmap(it.blob, { imageOrientation: 'from-image' });
+  try {
+    if (bmp.width * bmp.height > 100e6) throw new Error('Unsupported: over 100 megapixels');
+    const c = document.createElement('canvas');
+    c.width = bmp.width; c.height = bmp.height;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = $('bg').value; ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(bmp, 0, 0);   // no resize, no filters
+    it.outBlob = await new Promise((res, rej) =>
+      c.toBlob(b => b ? res(b) : rej(new Error('Encoding failed')), 'image/jpeg', q));
+    it.status = 'done';
+    c.width = c.height = 0;
+  } finally {
+    bmp.close();
+  }
+}
+
+async function processItem(it) {
+  it.status = 'processing'; updateCard(it);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await convertOne(it);
+      break;
+    } catch (e) {
+      it.error = /^Unsupported/.test(e.message) ? e.message : 'Could not decode (corrupted or unsupported): ' + e.message;
+      it.status = 'failed';
+      if (/^Unsupported/.test(e.message) || attempt === 2) break;
+      await sleep(300);   // recoverable: retry once
+      it.status = 'processing';
+    }
+  }
+  processed++;
+  updateCard(it);
+  updateProgress();
+}
+
+async function waitIfPaused() {
+  while (state.paused && !state.cancelled) await sleep(200);
+}
+
+function updateProgress() {
+  const pct = queueTotal ? Math.round(processed / queueTotal * 100) : 0;
+  $('bar').style.width = pct + '%';
+  $('progressText').textContent = `${processed} of ${queueTotal} processed (${pct}%)` + (state.paused ? ' · paused' : '');
+}
+
+async function run() {
+  if (state.running) return;
+  queue = items.filter(i => i.status === 'pending');
+  if (!queue.length) return;
+  queueTotal = queue.length; processed = 0; t0 = performance.now();
+  state.running = true; state.paused = false; state.cancelled = false;
+  setControls();
+
+  const CONCURRENCY = 3;   // controlled concurrency keeps memory in check
+  const workers = Array.from({ length: CONCURRENCY }, async () => {
+    while (!state.cancelled) {
+      await waitIfPaused();
+      if (state.cancelled) break;
+      const it = queue.shift();
+      if (!it) break;
+      await processItem(it);
+    }
+  });
+  await Promise.all(workers);
+
+  items.forEach(i => { if (i.status === 'pending') i.status = 'cancelled'; });
+  state.running = false;
+  t1 = performance.now();
+  setControls();
+  renderGrid();
+  showSummary();
+}
+
+function setControls() {
+  $('startBtn').disabled = state.running || !items.some(i => i.status === 'pending');
+  $('pauseBtn').disabled = !state.running;
+  $('cancelBtn').disabled = !state.running;
+  $('pauseBtn').textContent = state.paused ? 'Resume' : 'Pause';
+  if (!state.running) updateProgress();
+}
+
+$('startBtn').onclick = run;
+$('pauseBtn').onclick = () => { state.paused = !state.paused; setControls(); updateProgress(); };
+$('cancelBtn').onclick = () => { state.cancelled = true; state.paused = false; };
+
+/* ---------- Summary ---------- */
+function showSummary() {
+  const ok = items.filter(i => i.status === 'done' || i.status === 'skipped');
+  const failed = items.filter(i => i.status === 'failed');
+  const origBytes = ok.reduce((s, i) => s + i.size, 0);
+  const outBytes = ok.reduce((s, i) => s + i.outBlob.size, 0);
+  const secs = ((t1 - t0) / 1000).toFixed(1);
+  const stat = (label, value) => `<div class="stat"><span>${label}</span><b>${value}</b></div>`;
+  $('stats').innerHTML = [
+    stat('Files imported', importedFiles),
+    stat('Images detected', items.length),
+    stat('Successfully converted', ok.length),
+    stat('Failed', failed.length),
+    stat('Original size (converted files)', fmt(origBytes)),
+    stat('Converted size', fmt(outBytes)),
+    stat('Processing time', secs + ' s')
+  ].join('');
+  $('downloadAllBtn').disabled = ok.length === 0;
+  $('zipInfo').textContent = '';
+  const fl = $('failList'); fl.innerHTML = '';
+  failed.forEach(i => { const li = document.createElement('li'); li.textContent = `${i.path}: ${i.error}`; fl.appendChild(li); });
+  $('failBox').hidden = failed.length === 0;
+  $('summary').hidden = false;
+  $('summary').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function downloadAll() {
+  const ok = items.filter(i => i.outBlob);
+  const z = new JSZip();
+  ok.forEach(i => z.file(outName(i), i.outBlob));   // folders preserved, extensions set to .jpg
+  const blob = await z.generateAsync({ type: 'blob', compression: 'STORE' });   // JPEG is already compressed
+  $('zipInfo').textContent = `ZIP of ${ok.length} JPG(s) · ${fmt(blob.size)}`;
+  const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+  if (!dl) { $('zipInfo').textContent += ' · downloads unavailable in this view'; return; }
+  try {
+    await dl.save({ filename: 'imageconvert-batch.zip', data: blob });
+  } catch (e) {
+    $('zipInfo').textContent += e && e.code === 'declined' ? ' · save declined' : ' · save unavailable here';
+  }
+}
+$('downloadAllBtn').onclick = downloadAll;
+
+setControls();
+</script>
+</body>
+</html>
